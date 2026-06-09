@@ -26,8 +26,11 @@ TS_PID=$!
 sleep 2
 
 # Bring Tailscale up (if already logged in, this will be a no-op and succeed)
-# Use --authkey via env at runtime (recommended). If not provided, this will try to reuse prior state.
-if ! /usr/local/bin/tailscale up --hostname="${TS_HOSTNAME}" ${TS_EXTRA_ARGS}; then
+AUTHKEY_FLAG=""
+if [ -n "${TS_AUTHKEY:-}" ]; then
+  AUTHKEY_FLAG="--authkey=${TS_AUTHKEY}"
+fi
+if ! /usr/local/bin/tailscale up --hostname="${TS_HOSTNAME}" ${AUTHKEY_FLAG} ${TS_EXTRA_ARGS}; then
   echo "tailscale up failed; if this is a first run, ensure TS_AUTHKEY is provided or enroll interactively."
 fi
 
