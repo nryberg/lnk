@@ -24,10 +24,12 @@ Or manually:
 
 ```bash
 go mod tidy
-go run main.go
+go run -tags server cmd/server/main.go
 ```
 
 The server will start on port 8080 by default. You can change this with the `PORT` environment variable.
+
+Note the `server` build tag is required — `cmd/server/main.go` won't compile without it.
 
 ### 2. Access the Service
 
@@ -86,11 +88,12 @@ curl -X DELETE http://localhost:8080/api/links/example
 
 ### Environment Variables
 
-- `PORT`: Server port (default: 8080)
+- `PORT`: Server port (default: `8080` locally via `run.sh`, `80` in production)
+- `DATA_DIR`: Directory for the SQLite database (default: `.crush` locally, `/root/lnk-data` in production)
 
 ### Database
 
-The service uses SQLite and stores data in `.crush/links.db`. The database is created automatically on first run.
+The service uses SQLite (via the pure-Go `modernc.org/sqlite` driver — no CGO required) and stores data in `$DATA_DIR/links.db`. The database is created automatically on first run.
 
 ## Default Links
 
@@ -104,33 +107,45 @@ When adding URLs, the service automatically adds `https://` if no protocol is sp
 - Input: `google.com` → Stored as: `https://google.com`
 - Input: `http://example.com` → Stored as: `http://example.com`
 
+## Deployment
+
+`lnk` runs in production as a systemd service inside a `small_machines` LXC
+container, reachable over Tailscale. See [DEPLOYMENT.md](DEPLOYMENT.md) for
+the full guide — the short version is `./deploy.sh deploy`.
+
 ## Development
 
 ### Project Structure
 
 ```
 lnk/
-├── main.go          # Main server application
-├── cli.go           # Command-line interface
-├── go.mod           # Go module definition
-├── go.sum           # Go module dependencies
-├── run.sh           # Startup script
-├── README.md        # This file
-└── .crush/          # Data directory
-    └── links.db     # SQLite database
+├── cmd/server/
+│   ├── main.go          # Server application (build tag: server)
+│   └── templates/       # HTML templates + static assets
+│       ├── home.html
+│       └── static/favicon.ico
+├── cli.go                # Command-line client
+├── go.mod                # Go module definition
+├── go.sum                # Go module dependencies
+├── run.sh                # Local dev startup script
+├── deploy.sh              # Deploy to the production container
+├── DEPLOYMENT.md          # Deployment guide
+├── README.md              # This file
+└── .crush/                # Local dev data directory
+    └── links.db           # SQLite database
 ```
 
 ### Dependencies
 
 - [gorilla/mux](https://github.com/gorilla/mux) - HTTP router
-- [mattn/go-sqlite3](https://github.com/mattn/go-sqlite3) - SQLite driver
+- [modernc.org/sqlite](https://gitlab.com/cznic/sqlite) - Pure-Go SQLite driver (no CGO)
 
 ### Building
 
 To build a standalone binary:
 
 ```bash
-go build -o lnk main.go
+go build -tags server -o lnk ./cmd/server
 ./lnk
 ```
 

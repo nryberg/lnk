@@ -16,6 +16,7 @@ error()   { echo -e "${RED}❌ $1${NC}"; exit 1; }
 CONTAINER="${CONTAINER:-lnk}"
 SSH="ssh root@${CONTAINER}"
 SRC_DIR="/root/lnk-src"
+LOCAL_BIN="dist/lnk"
 
 COMMAND="${1:-help}"
 
@@ -25,8 +26,8 @@ show_help() {
     echo "Usage: $0 [COMMAND]"
     echo ""
     echo "Commands:"
-    echo "  deploy   - Sync source, build, restart"
-    echo "  build    - Build only (no sync)"
+    echo "  deploy   - Sync templates, cross-compile locally, upload binary, restart"
+    echo "  build    - Cross-compile locally and upload binary only (no template sync)"
     echo "  status   - Show service status"
     echo "  logs     - Follow service logs"
     echo "  restart  - Restart service"
@@ -35,17 +36,30 @@ show_help() {
     echo "  help     - Show this help"
     echo ""
     echo "Container: root@${CONTAINER} (via Tailscale)"
+    echo ""
+    echo "Note: the container is memory-constrained, so builds happen locally"
+    echo "and only the compiled binary + templates are shipped over."
 }
 
-deploy_source() {
-    log "Syncing source to ${CONTAINER}:${SRC_DIR}…"
+deploy_assets() {
+    log "Syncing templates to ${CONTAINER}:${SRC_DIR}/cmd/server/templates…"
     rsync -avz --delete \
-        --exclude='.git' \
-        --exclude='deploy.env' \
-        --exclude='*.log' \
-        --exclude='backups' \
-        ./ "root@${CONTAINER}:${SRC_DIR}/"
-    success "Source synced"
+        cmd/server/templates/ "root@${CONTAINER}:${SRC_DIR}/cmd/server/templates/"
+    success "Templates synced"
+}
+
+build_local() {
+    log "Cross-compiling for linux/amd64 (CGO disabled)…"
+    mkdir -p "$(dirname "$LOCAL_BIN")"
+    GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -tags server -o "$LOCAL_BIN" ./cmd/server
+    success "Build complete"
+}
+
+upload_binary() {
+    log "Uploading binary to ${CONTAINER}:/usr/local/bin/lnk…"
+    scp "$LOCAL_BIN" "root@${CONTAINER}:/usr/local/bin/lnk.new"
+    $SSH "mv /usr/local/bin/lnk.new /usr/local/bin/lnk && chmod +x /usr/local/bin/lnk"
+    success "Binary uploaded"
 }
 
 install_service() {
@@ -71,24 +85,20 @@ EOF
     success "Service installed"
 }
 
-build_app() {
-    log "Building on ${CONTAINER}…"
-    $SSH build-lnk
-    success "Build complete"
-}
-
 case "$COMMAND" in
     "deploy")
-        deploy_source
+        deploy_assets
         install_service
-        build_app
+        build_local
+        upload_binary
         log "Restarting service…"
         $SSH systemctl restart lnk
         $SSH systemctl status lnk --no-pager
         success "Deployed"
         ;;
     "build")
-        build_app
+        build_local
+        upload_binary
         $SSH systemctl restart lnk
         success "Built and restarted"
         ;;

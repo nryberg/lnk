@@ -1,188 +1,112 @@
 # Deployment Guide
 
-This guide covers how to deploy the Link Forwarder application with persistent data storage.
+`lnk` runs as a native systemd service inside `lnk`, a `small_machines` LXC
+container reachable over Tailscale. There is no Docker involved in the
+current deployment path — `deploy.sh` cross-compiles the binary on your
+machine and ships it over.
 
-## Quick Start with Docker Compose (Recommended)
-
-The easiest way to run the application with persistent data is using Docker Compose:
+## Quick Start
 
 ```bash
-# Build and start the application
-docker compose up -d
-
-# View logs
-docker compose logs -f
-
-# Stop the application
-docker compose down
+./deploy.sh deploy
 ```
 
 This will:
-- Build the Docker image
-- Create a persistent volume for your data
-- Run the application on port 8080
-- Automatically restart if it crashes
+- Sync `cmd/server/templates/` to the container
+- Cross-compile a static Linux binary locally (`GOOS=linux GOARCH=amd64 CGO_ENABLED=0`)
+- Install/refresh the `lnk.service` systemd unit
+- Upload the binary and restart the service
 
-Your link data will be stored in a Docker volume called `lnk_data` and will persist between container restarts and rebuilds.
+## Why builds happen locally
 
-## Manual Docker Deployment
+The container has a hard 512MB memory limit and no swap. Building on-box
+(especially with CGO enabled) can peak memory near that limit and wedge the
+whole container, requiring a hard reset via `sm`. To avoid that, `lnk` uses
+the pure-Go `modernc.org/sqlite` driver (no CGO/gcc needed), and all builds
+happen on your machine with the result uploaded as a plain static binary.
 
-### Build the Image
-
-```bash
-docker build -t lnk .
-```
-
-### Run with Persistent Volume
+## Commands
 
 ```bash
-# Create a named volume for data persistence
-docker volume create lnk_data
-
-# Run the container with the volume mounted
-docker run -d \
-  --name lnk \
-  -p 8080:8080 \
-  -v lnk_data:/data \
-  -e DATA_DIR=/data \
-  lnk
+./deploy.sh deploy   # Sync templates, cross-compile, upload binary, restart
+./deploy.sh build    # Cross-compile and upload binary only (no template sync)
+./deploy.sh status   # Show systemd service status
+./deploy.sh logs     # Follow service logs (journalctl -f)
+./deploy.sh restart  # Restart the service
+./deploy.sh stop     # Stop the service
+./deploy.sh backup   # Download links.db to ./backups/
 ```
 
-### Run with Host Directory Mount
-
-If you prefer to store data in a specific directory on your host:
-
-```bash
-# Create the data directory on your host
-mkdir -p /path/to/your/data
-
-# Run the container with host directory mounted
-docker run -d \
-  --name lnk \
-  -p 8080:8080 \
-  -v /path/to/your/data:/data \
-  -e DATA_DIR=/data \
-  lnk
-```
-
-## Tailscale Deployment
-
-For deployment with Tailscale networking:
-
-```bash
-# Build the Tailscale image
-docker build -f Dockerfile.tailscale.alpine-fix -t lnk-tailscale .
-
-# Run with both Tailscale state and app data persistence
-docker run -d \
-  --name lnk-tailscale \
-  -p 80:80 \
-  -v lnk_data:/data \
-  -v tailscale_state:/var/lib/tailscale \
-  -e DATA_DIR=/data \
-  -e TS_AUTHKEY=your_tailscale_auth_key \
-  -e TS_HOSTNAME=myapp \
-  lnk-tailscale
-```
-
-## Development Mode
-
-For local development without Docker:
-
-```bash
-# Run directly with Go (data stored in .crush directory)
-PORT=8080 go run -tags server cmd/server/main.go
-
-# Or with explicit development flag
-PORT=8080 go run -tags server cmd/server/main.go -dev
-```
+By default these target `root@lnk` over Tailscale. Override the container
+name with `CONTAINER=other-host ./deploy.sh deploy`.
 
 ## Environment Variables
 
-- `PORT`: Port to run the server on (default: 80, Docker default: 8080)
-- `DATA_DIR`: Directory to store the SQLite database (default: `.crush`)
-- `TS_AUTHKEY`: Tailscale authentication key (Tailscale deployments only)
-- `TS_HOSTNAME`: Tailscale hostname (default: `myapp`)
-- `TS_EXTRA_ARGS`: Additional Tailscale arguments
+Set in `/etc/systemd/system/lnk.service` (managed by `deploy.sh`):
+
+- `PORT` — port to run on (default: `80`)
+- `DATA_DIR` — directory for the SQLite database (default: `/root/lnk-data`)
 
 ## Data Storage
 
-The application stores data in an SQLite database file called `links.db` within the configured data directory:
+Links are stored in a SQLite database (`links.db`) inside `DATA_DIR`. The
+server uses the pure-Go `modernc.org/sqlite` driver, so the database file is
+standard SQLite and portable — no special handling needed to inspect or copy
+it directly.
 
-- **Development**: `.crush/links.db` (relative to working directory)
-- **Docker**: `/data/links.db` (inside container, mounted to volume/host directory)
+## Development Mode
+
+Run locally without deploying anything:
+
+```bash
+PORT=8080 go run -tags server cmd/server/main.go -dev
+```
+
+Data is stored in `.crush/links.db` relative to the working directory.
 
 ## Backup and Restore
 
-### Backup Data
+**Backup:**
 
 ```bash
-# With Docker volumes
-docker run --rm -v lnk_data:/data -v $(pwd):/backup alpine tar czf /backup/lnk-backup.tar.gz -C /data .
-
-# With host directory
-cp -r /path/to/your/data ./lnk-backup
+./deploy.sh backup
+# Saved to backups/links-<timestamp>.db
 ```
 
-### Restore Data
+**Restore:**
 
 ```bash
-# With Docker volumes
-docker run --rm -v lnk_data:/data -v $(pwd):/backup alpine tar xzf /backup/lnk-backup.tar.gz -C /data
-
-# With host directory
-cp -r ./lnk-backup/* /path/to/your/data/
+scp backups/links-<timestamp>.db root@lnk:/root/lnk-data/links.db
+./deploy.sh restart
 ```
-
-## Upgrading
-
-To upgrade to a new version:
-
-```bash
-# With Docker Compose
-docker compose pull
-docker compose up -d
-```
-
-# Manual Docker
-docker pull your-registry/lnk:latest
-docker stop lnk
-docker rm lnk
-# Run with same volume mount as before
-docker run -d --name lnk -p 8080:8080 -v lnk_data:/data your-registry/lnk:latest
-```
-```
-
-Your data will be preserved across upgrades as long as you use the same volume or host directory.
 
 ## Troubleshooting
 
-### Check Data Directory
+**Check service status and recent logs:**
 
 ```bash
-# List contents of data volume
-docker run --rm -v lnk_data:/data alpine ls -la /data
-
-# Check database file
-docker run --rm -v lnk_data:/data alpine ls -la /data/links.db
+./deploy.sh status
+./deploy.sh logs
 ```
 
-### View Application Logs
+**SSH in directly for deeper inspection:**
 
 ```bash
-# Docker Compose
-docker compose logs -f
-
-# Manual Docker
-docker logs -f lnk
+ssh root@lnk
+journalctl -u lnk -n 200 --no-pager
+free -h                    # confirm memory headroom (512MB cap, no swap)
+systemctl status tailscaled
 ```
 
-### Access Container Shell
+**Container became unresponsive / needed a forced reset via `sm`:**
 
-```bash
-# Docker Compose
-docker compose exec lnk sh
+This has historically been caused by memory pressure from building on-box.
+If it recurs, check `journalctl -b -1` (the boot before the reset) for a
+`user.slice` memory peak near the 512MB cap, and confirm nothing is running
+a build or other memory-heavy process directly on the container — all
+builds should happen locally via `./deploy.sh`.
 
-# Manual Docker
-docker exec -it lnk sh
-```
+**Links not showing up / template errors:**
+
+Confirm `cmd/server/templates/` was synced (`./deploy.sh deploy`, not just
+`./deploy.sh build`) — `build` only uploads the binary.
