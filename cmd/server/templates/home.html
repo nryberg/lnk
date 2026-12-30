@@ -236,7 +236,7 @@
                     required
                 />
                 <label class="hide-option">
-                    <input type="checkbox" id="hidden" />Hide from homepage
+                    <input type="checkbox" id="hidden" checked />Hide from homepage
                 </label>
                 <div class="form-actions">
                     <button type="submit" id="saveBtn">Add Link</button>
@@ -408,7 +408,7 @@
             function resetForm() {
                 byId("shortcode").value = "";
                 byId("url").value = "";
-                byId("hidden").checked = false;
+                byId("hidden").checked = true;
                 editing = null;
                 byId("saveBtn").textContent = "Add Link";
                 byId("cancelBtn").style.display = "none";

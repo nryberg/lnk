@@ -43,7 +43,7 @@ Note the `server` build tag is required — `cmd/server/main.go` won't compile w
 
 Navigate to http://localhost:8080 in your browser to:
 - Add new shortcode → URL mappings
-- Tick "Hide from homepage" for shortlinks you don't want cluttering the list
+- Untick "Hide from homepage" for links you want listed there (new links are hidden by default)
 - View your links, or search all of them, including hidden ones
 - Edit links, including renaming, hiding or unhiding them
 - Delete unwanted links
