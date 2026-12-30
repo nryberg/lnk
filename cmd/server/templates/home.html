@@ -81,6 +81,9 @@
             body.dark-mode .shortcode a {
                 color: inherit;
             }
+            body.dark-mode #status a {
+                color: #66b3ff;
+            }
             body.dark-mode .url {
                 color: #ccc;
             }
@@ -175,6 +178,11 @@
                 color: white;
                 font-size: 11px;
                 font-weight: normal;
+            }
+            .copy-btn {
+                padding: 4px 8px;
+                margin: 0 0 0 8px;
+                font-size: 12px;
             }
             .hide-option {
                 display: block;
@@ -279,6 +287,38 @@
                 anchor.href = "/" + encodeURIComponent(shortcode);
                 anchor.target = "_blank";
                 return anchor;
+            }
+
+            async function copyText(text) {
+                // navigator.clipboard only exists on HTTPS and localhost
+                if (navigator.clipboard) {
+                    await navigator.clipboard.writeText(text);
+                    return;
+                }
+                const area = element("textarea", "");
+                area.value = text;
+                area.style.position = "fixed";
+                area.style.opacity = "0";
+                document.body.append(area);
+                area.select();
+                const copied = document.execCommand("copy");
+                area.remove();
+                if (!copied) throw new Error("copy failed");
+            }
+
+            function copyButton(text) {
+                const button = element("button", "copy-btn", "Copy");
+                button.type = "button";
+                button.addEventListener("click", async () => {
+                    try {
+                        await copyText(text);
+                        button.textContent = "Copied!";
+                    } catch {
+                        button.textContent = "Copy failed";
+                    }
+                    setTimeout(() => (button.textContent = "Copy"), 2000);
+                });
+                return button;
             }
 
             function renderLink(link) {
@@ -397,10 +437,13 @@
                         if (data.success) {
                             resetForm();
                             // Hidden links won't show up below, so confirm here
+                            // The server turns spaces in shortcodes into dashes
+                            const anchor = linkAnchor(data.data.shortcode);
                             byId("status").replaceChildren(
                                 "Saved ",
-                                linkAnchor(link.shortcode),
+                                anchor,
                                 link.hidden ? " (hidden from homepage)" : "",
+                                copyButton(anchor.href),
                             );
                             loadLinks();
                         } else {

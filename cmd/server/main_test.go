@@ -197,3 +197,43 @@ func TestSeedDefaultsKeepsCustomizedLinks(t *testing.T) {
 		t.Errorf("listed %q, want github", got)
 	}
 }
+
+func TestCreateTurnsSpacesIntoDashes(t *testing.T) {
+	_, h := newTestServer(t)
+	w := request(h, "POST", "/api/links", `{"shortcode":" Vineland Tyler  Email ","url":"mail.com"}`)
+	if !strings.Contains(w.Body.String(), `"shortcode":"Vineland-Tyler-Email"`) {
+		t.Errorf("reply does not give the saved slug: %s", w.Body)
+	}
+	expectRedirect(t, h, "Vineland-Tyler-Email", "https://mail.com")
+}
+
+func TestCreateRejectsBlankSlug(t *testing.T) {
+	_, h := newTestServer(t)
+	if w := request(h, "POST", "/api/links", `{"shortcode":"  ","url":"mail.com"}`); w.Code != http.StatusBadRequest {
+		t.Errorf("got %d, want 400", w.Code)
+	}
+}
+
+func TestSearchWithSpacesFindsDashedSlug(t *testing.T) {
+	_, h := newTestServer(t)
+	mustRequest(t, h, "POST", "/api/links", `{"shortcode":"Vineland-Tyler-Email","url":"mail.com","hidden":true}`)
+	if got := slugs(list(t, h, "vineland tyler")); got != "Vineland-Tyler-Email" {
+		t.Errorf("found %q", got)
+	}
+}
+
+// Links saved before spaces became dashes keep working until they are edited.
+func TestOlderSlugWithSpaces(t *testing.T) {
+	lf, h := newTestServer(t)
+	if err := lf.createLink(Link{Shortcode: "My Mail", URL: "mail.com"}); err != nil {
+		t.Fatal(err)
+	}
+	expectRedirect(t, h, "My%20Mail", "https://mail.com")
+	if got := slugs(list(t, h, "my mail")); got != "My Mail" {
+		t.Errorf("found %q", got)
+	}
+	mustRequest(t, h, "PUT", "/api/links/My%20Mail", `{"shortcode":"My Mail","url":"mail.com"}`)
+	if got := slugs(list(t, h, "")); got != "My-Mail" {
+		t.Errorf("after editing, listed %q, want My-Mail", got)
+	}
+}

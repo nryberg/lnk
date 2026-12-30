@@ -132,6 +132,10 @@ They are re-added at startup if missing, but your changes to them are kept.
 Hidden links are only uncluttered, not private: anyone who can reach the server
 can search for and open them.
 
+## Shortcode Format
+
+Spaces in shortcodes become dashes: `My Long Email` is saved as `/My-Long-Email`.
+
 ## URL Format
 
 When adding URLs, the service automatically adds `https://` if no protocol is specified:

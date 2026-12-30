@@ -109,6 +109,11 @@ func ensureProtocol(url string) string {
 	return url
 }
 
+// cleanShortcode turns spaces into dashes, so short URLs don't need %20.
+func cleanShortcode(shortcode string) string {
+	return strings.Join(strings.Fields(shortcode), "-")
+}
+
 // createLink adds a new link, returning a slugTakenError if the shortcode is
 // already in use.
 func (lf *LinkForwarder) createLink(link Link) error {
@@ -175,12 +180,12 @@ func (lf *LinkForwarder) getVisibleLinks() ([]Link, error) {
 }
 
 // searchLinks returns all links, hidden ones included, whose shortcode or URL
-// contains text. It uses instr rather than LIKE because URLs are full of
+// contains text. Spaces in text also match dashes in shortcodes. It uses instr rather than LIKE because URLs are full of
 // LIKE's wildcards, % and _.
 func (lf *LinkForwarder) searchLinks(text string) ([]Link, error) {
 	return lf.queryLinks(`SELECT shortcode, url, hidden FROM links
-		WHERE instr(lower(shortcode), lower(?1)) OR instr(lower(url), lower(?1))
-		ORDER BY created_at DESC`, text)
+		WHERE instr(lower(shortcode), lower(?1)) OR instr(lower(shortcode), lower(?2)) OR instr(lower(url), lower(?1))
+		ORDER BY created_at DESC`, text, cleanShortcode(text))
 }
 
 func (lf *LinkForwarder) queryLinks(query string, args ...any) ([]Link, error) {
@@ -283,6 +288,7 @@ func (lf *LinkForwarder) handleAPI(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
+		link.Shortcode = cleanShortcode(link.Shortcode)
 		if link.Shortcode == "" || link.URL == "" {
 			w.WriteHeader(http.StatusBadRequest)
 			json.NewEncoder(w).Encode(Response{

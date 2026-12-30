@@ -112,6 +112,12 @@ func handleAdd(serverURL, addArg string, hidden bool) {
 	}
 
 	if response.Success {
+		// The server may have tidied the shortcode
+		if data, ok := response.Data.(map[string]any); ok {
+			if saved := getString(data, "shortcode"); saved != "" {
+				shortcode = saved
+			}
+		}
 		fmt.Printf("✓ Link added: %s -> %s\n", shortcode, url)
 	} else {
 		fmt.Printf("Error: %s\n", response.Message)

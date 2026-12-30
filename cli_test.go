@@ -70,3 +70,10 @@ func TestSearchSendsQueryAndMarksHidden(t *testing.T) {
 		t.Errorf("no results printed: %q", out)
 	}
 }
+
+func TestAddPrintsSavedSlug(t *testing.T) {
+	out, _, _ := runCLI(t, `{"success":true,"data":{"shortcode":"my-mail"}}`, "-add", "my mail,mail.com")
+	if !strings.Contains(out, "my-mail ->") {
+		t.Errorf("printed %q", out)
+	}
+}
