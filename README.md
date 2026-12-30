@@ -10,6 +10,7 @@ A lightweight Go web server that forwards short URLs to their full destinations.
 - 🌐 Web-based management interface
 - 🖥️ Command-line interface for automation
 - 📊 List and manage all your links
+- 🙈 Hide one-off shortlinks from the homepage, and find them again with search
 - 🗑️ Delete links you no longer need
 
 ## Quick Start
@@ -42,7 +43,9 @@ Note the `server` build tag is required — `cmd/server/main.go` won't compile w
 
 Navigate to http://localhost:8080 in your browser to:
 - Add new shortcode → URL mappings
-- View all existing links
+- Tick "Hide from homepage" for shortlinks you don't want cluttering the list
+- View your links, or search all of them, including hidden ones
+- Edit links, including renaming, hiding or unhiding them
 - Delete unwanted links
 
 ### Command Line Interface
@@ -52,9 +55,19 @@ Add a new link:
 go run cli.go -add github,github.com
 ```
 
-List all links:
+Add a link that stays off the homepage:
+```bash
+go run cli.go -hidden -add 'invoice,mail.example.com/very/long/url'
+```
+
+List homepage links:
 ```bash
 go run cli.go -list
+```
+
+Search all links, including hidden ones, by shortcode or URL:
+```bash
+go run cli.go -search invoice
 ```
 
 Delete a link:
@@ -66,8 +79,10 @@ go run cli.go -delete github
 
 The service provides a RESTful API:
 
-- `GET /api/links` - List all links
-- `POST /api/links` - Create a new link
+- `GET /api/links` - List homepage links
+- `GET /api/links?q=text` - Search all links, including hidden ones
+- `POST /api/links` - Create a new link (409 if the shortcode is taken)
+- `PUT /api/links/{shortcode}` - Replace a link's shortcode, URL and `hidden` setting
 - `DELETE /api/links/{shortcode}` - Delete a link
 
 Example API usage:
@@ -77,7 +92,12 @@ curl -X POST http://localhost:8080/api/links \
   -H "Content-Type: application/json" \
   -d '{"shortcode":"example","url":"example.com"}'
 
-# Get all links
+# Add a link that stays off the homepage
+curl -X POST http://localhost:8080/api/links \
+  -H "Content-Type: application/json" \
+  -d '{"shortcode":"invoice","url":"mail.example.com/very/long/url","hidden":true}'
+
+# Get homepage links
 curl http://localhost:8080/api/links
 
 # Delete a link
@@ -95,11 +115,22 @@ curl -X DELETE http://localhost:8080/api/links/example
 
 The service uses SQLite (via the pure-Go `modernc.org/sqlite` driver — no CGO required) and stores data in `$DATA_DIR/links.db`. The database is created automatically on first run.
 
+### Tests
+
+```bash
+go test -tags server ./...
+```
+
 ## Default Links
 
 The server comes with two pre-configured links for demonstration:
 - `/google` → https://www.google.com
 - `/github` → https://github.com
+
+They are re-added at startup if missing, but your changes to them are kept.
+
+Hidden links are only uncluttered, not private: anyone who can reach the server
+can search for and open them.
 
 ## URL Format
 

@@ -85,20 +85,15 @@
                 color: #ccc;
             }
             .edit-btn {
-                background: #ffc107;
-                color: black;
-                padding: 5px 10px;
-                font-size: 12px;
-                margin-right: 5px;
+                flex-shrink: 0;
+                margin-left: 10px;
+                padding: 5px 8px;
+                background: none;
+                border-color: transparent;
+                font-size: 16px;
             }
             .edit-btn:hover {
-                background: #e0a800;
-            }
-            body.dark-mode .edit-btn {
-                background: #ffc107;
-            }
-            body.dark-mode .edit-btn:hover {
-                background: #e0a800;
+                background: rgba(128, 128, 128, 0.25);
             }
             .form-actions {
                 display: flex;
@@ -143,9 +138,8 @@
             }
             .delete-btn {
                 background: #dc3545;
-                color: black;
-                padding: 5px 10px;
-                font-size: 12px;
+                color: white;
+                margin-left: auto;
             }
             .delete-btn:hover {
                 background: #c82333;
@@ -163,6 +157,35 @@
             }
             .url {
                 color: #666;
+                overflow-wrap: anywhere;
+                /* Show at most two lines of very long URLs */
+                display: -webkit-box;
+                -webkit-box-orient: vertical;
+                -webkit-line-clamp: 2;
+                overflow: hidden;
+            }
+            .link-text {
+                min-width: 0;
+            }
+            .hidden-badge {
+                margin-left: 8px;
+                padding: 2px 6px;
+                border-radius: 4px;
+                background: #6c757d;
+                color: white;
+                font-size: 11px;
+                font-weight: normal;
+            }
+            .hide-option {
+                display: block;
+                margin: 5px;
+            }
+            .hide-option input {
+                margin: 0 5px 0 0;
+            }
+            #search {
+                box-sizing: border-box;
+                width: calc(100% - 10px);
             }
         </style>
     </head>
@@ -204,6 +227,9 @@
                     placeholder="URL (e.g., www.google.com)"
                     required
                 />
+                <label class="hide-option">
+                    <input type="checkbox" id="hidden" />Hide from homepage
+                </label>
                 <div class="form-actions">
                     <button type="submit" id="saveBtn">Add Link</button>
                     <button
@@ -214,63 +240,102 @@
                     >
                         Cancel
                     </button>
+                    <button
+                        type="button"
+                        id="deleteBtn"
+                        class="delete-btn"
+                        style="display: none"
+                    >
+                        Delete
+                    </button>
                 </div>
             </form>
+            <p id="status" role="status"></p>
         </div>
 
         <div class="container">
             <h2>Existing Links</h2>
+            <input
+                type="search"
+                id="search"
+                placeholder="Search all links, including hidden ones"
+                aria-label="Search all links, including hidden ones"
+            />
             <div id="links"></div>
         </div>
 
         <script>
+            const byId = (id) => document.getElementById(id);
+
+            function element(tag, className, text) {
+                const el = document.createElement(tag);
+                el.className = className;
+                el.textContent = text || "";
+                return el;
+            }
+
+            function linkAnchor(shortcode) {
+                const anchor = element("a", "", "/" + shortcode);
+                anchor.href = "/" + encodeURIComponent(shortcode);
+                anchor.target = "_blank";
+                return anchor;
+            }
+
+            function renderLink(link) {
+                const shortcode = element("div", "shortcode");
+                shortcode.append(linkAnchor(link.shortcode));
+                if (link.hidden) {
+                    shortcode.append(element("span", "hidden-badge", "hidden"));
+                }
+                const text = element("div", "link-text");
+                text.append(shortcode, element("div", "url", link.url));
+
+                const editBtn = element("button", "edit-btn", "\u270F\uFE0F");
+                editBtn.title = "Edit";
+                editBtn.setAttribute("aria-label", "Edit /" + link.shortcode);
+                editBtn.addEventListener("click", () => editLink(link));
+
+                const item = element("div", "link-item");
+                item.append(text, editBtn);
+                return item;
+            }
+
+            let latestLoad = 0;
+
+            // Shows the homepage links, or search results if there is a search.
             function loadLinks() {
-                fetch("/api/links")
+                const load = ++latestLoad;
+                const query = byId("search").value.trim();
+                fetch("/api/links?q=" + encodeURIComponent(query))
                     .then((response) => response.json())
                     .then((data) => {
-                        const linksDiv = document.getElementById("links");
+                        // Ignore replies that a newer search has overtaken
+                        if (load !== latestLoad) return;
                         if (data.success && data.data) {
-                            linksDiv.innerHTML = data.data
-                                .map(
-                                    (link) =>
-                                        '<div class="link-item">' +
-                                        "<div>" +
-                                        '<div class="shortcode"><a href="/' +
-                                        link.shortcode +
-                                        '" target="_blank">/' +
-                                        link.shortcode +
-                                        "</a></div>" +
-                                        '<div class="url">' +
-                                        link.url +
-                                        "</div>" +
-                                        "</div>" +
-                                        "<div>" +
-                                        '<button class="edit-btn" onclick="editLink(\'' +
-                                        link.shortcode +
-                                        "', '" +
-                                        link.url +
-                                        "')\">" +
-                                        "Edit</button>" +
-                                        '<button class="delete-btn" onclick="deleteLink(\'' +
-                                        link.shortcode +
-                                        "')\">" +
-                                        "Delete</button>" +
-                                        "</div>" +
-                                        "</div>",
-                                )
-                                .join("");
+                            byId("links").replaceChildren(
+                                ...data.data.map(renderLink),
+                            );
                         } else {
-                            linksDiv.innerHTML = "<p>No links found</p>";
+                            byId("links").replaceChildren(
+                                element("p", "", "No links found"),
+                            );
                         }
                     });
             }
 
+            byId("search").addEventListener("input", loadLinks);
+
             function deleteLink(shortcode) {
                 if (confirm("Delete link: " + shortcode + "?")) {
-                    fetch("/api/links/" + shortcode, { method: "DELETE" })
+                    fetch("/api/links/" + encodeURIComponent(shortcode), {
+                        method: "DELETE",
+                    })
                         .then((response) => response.json())
                         .then((data) => {
                             if (data.success) {
+                                resetForm();
+                                byId("status").textContent =
+                                    "Deleted /" + shortcode;
                                 loadLinks();
                             } else {
                                 alert("Error: " + data.message);
@@ -279,27 +344,20 @@
                 }
             }
 
-            let isEditing = false;
-            let originalShortcode = null;
+            // Shortcode of the link being edited, or null when adding
+            let editing = null;
 
-            function editLink(shortcode, url) {
-                const shortcodeField = document.getElementById("shortcode");
-                const urlField = document.getElementById("url");
-                const saveBtn = document.getElementById("saveBtn");
-                const cancelBtn = document.getElementById("cancelBtn");
+            function editLink(link) {
+                byId("shortcode").value = link.shortcode;
+                byId("url").value = link.url;
+                byId("hidden").checked = link.hidden;
+                editing = link.shortcode;
 
-                // Populate form with current values
-                shortcodeField.value = shortcode;
-                urlField.value = url;
-
-                // Set editing state
-                isEditing = true;
-                originalShortcode = shortcode;
-
-                // Update UI
-                saveBtn.textContent = "Update Link";
-                cancelBtn.style.display = "inline-block";
-                shortcodeField.focus();
+                byId("status").textContent = "";
+                byId("saveBtn").textContent = "Update Link";
+                byId("cancelBtn").style.display = "inline-block";
+                byId("deleteBtn").style.display = "inline-block";
+                byId("shortcode").focus();
 
                 // Scroll to form
                 document
@@ -307,74 +365,58 @@
                     .scrollIntoView({ behavior: "smooth" });
             }
 
-            function cancelEdit() {
-                const shortcodeField = document.getElementById("shortcode");
-                const urlField = document.getElementById("url");
-                const saveBtn = document.getElementById("saveBtn");
-                const cancelBtn = document.getElementById("cancelBtn");
-
-                // Clear form
-                shortcodeField.value = "";
-                urlField.value = "";
-
-                // Reset editing state
-                isEditing = false;
-                originalShortcode = null;
-
-                // Update UI
-                saveBtn.textContent = "Add Link";
-                cancelBtn.style.display = "none";
+            function resetForm() {
+                byId("shortcode").value = "";
+                byId("url").value = "";
+                byId("hidden").checked = false;
+                editing = null;
+                byId("saveBtn").textContent = "Add Link";
+                byId("cancelBtn").style.display = "none";
+                byId("deleteBtn").style.display = "none";
             }
 
-            document
-                .getElementById("addForm")
-                .addEventListener("submit", function (e) {
-                    e.preventDefault();
-                    const shortcode =
-                        document.getElementById("shortcode").value;
-                    const url = document.getElementById("url").value;
+            byId("addForm").addEventListener("submit", function (e) {
+                e.preventDefault();
+                const link = {
+                    shortcode: byId("shortcode").value,
+                    url: byId("url").value,
+                    hidden: byId("hidden").checked,
+                };
+                const endpoint =
+                    editing === null
+                        ? "/api/links"
+                        : "/api/links/" + encodeURIComponent(editing);
 
-                    if (isEditing) {
-                        // Update existing link
-                        fetch("/api/links", {
-                            method: "POST",
-                            headers: { "Content-Type": "application/json" },
-                            body: JSON.stringify({ shortcode, url }),
-                        })
-                            .then((response) => response.json())
-                            .then((data) => {
-                                if (data.success) {
-                                    cancelEdit();
-                                    loadLinks();
-                                } else {
-                                    alert("Error: " + data.message);
-                                }
-                            });
-                    } else {
-                        // Add new link
-                        fetch("/api/links", {
-                            method: "POST",
-                            headers: { "Content-Type": "application/json" },
-                            body: JSON.stringify({ shortcode, url }),
-                        })
-                            .then((response) => response.json())
-                            .then((data) => {
-                                if (data.success) {
-                                    document.getElementById("shortcode").value =
-                                        "";
-                                    document.getElementById("url").value = "";
-                                    loadLinks();
-                                } else {
-                                    alert("Error: " + data.message);
-                                }
-                            });
-                    }
-                });
+                fetch(endpoint, {
+                    method: editing === null ? "POST" : "PUT",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify(link),
+                })
+                    .then((response) => response.json())
+                    .then((data) => {
+                        if (data.success) {
+                            resetForm();
+                            // Hidden links won't show up below, so confirm here
+                            byId("status").replaceChildren(
+                                "Saved ",
+                                linkAnchor(link.shortcode),
+                                link.hidden ? " (hidden from homepage)" : "",
+                            );
+                            loadLinks();
+                        } else {
+                            byId("status").textContent = data.message;
+                        }
+                    });
+            });
+
+            byId("deleteBtn").addEventListener("click", () =>
+                deleteLink(editing),
+            );
 
             // Cancel button event listener
             document
                 .getElementById("cancelBtn")
-                .addEventListener("click", cancelEdit);
+                .addEventListener("click", resetForm);
 
             // Dark mode functionality
             const darkModeToggle = document.getElementById("darkModeToggle");

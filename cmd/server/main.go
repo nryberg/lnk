@@ -5,6 +5,7 @@ package main
 import (
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"html/template"
@@ -25,6 +26,20 @@ type LinkForwarder struct {
 type Link struct {
 	Shortcode string `json:"shortcode"`
 	URL       string `json:"url"`
+	Hidden    bool   `json:"hidden"` // left off the homepage; still searchable
+}
+
+var errNotFound = errors.New("shortcode not found")
+
+// slugTakenError reports that a shortcode is already in use.
+type slugTakenError struct{ existing Link }
+
+func (e slugTakenError) Error() string {
+	kind := ""
+	if e.existing.Hidden {
+		kind = " (hidden)"
+	}
+	return fmt.Sprintf("/%s is already taken%s: it points to %s", e.existing.Shortcode, kind, e.existing.URL)
 }
 
 type Response struct {
@@ -64,10 +79,21 @@ func (lf *LinkForwarder) initDB() error {
 	CREATE TABLE IF NOT EXISTS links (
 		shortcode TEXT PRIMARY KEY,
 		url TEXT NOT NULL,
-		created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+		created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+		hidden INTEGER NOT NULL DEFAULT 0
 	);`
 
-	_, err := lf.db.Exec(query)
+	if _, err := lf.db.Exec(query); err != nil {
+		return err
+	}
+
+	// Databases created before links could be hidden lack the column.
+	var hasHidden bool
+	err := lf.db.QueryRow(`SELECT COUNT(*) > 0 FROM pragma_table_info('links') WHERE name = 'hidden'`).Scan(&hasHidden)
+	if err != nil || hasHidden {
+		return err
+	}
+	_, err = lf.db.Exec(`ALTER TABLE links ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0`)
 	return err
 }
 
@@ -75,30 +101,90 @@ func (lf *LinkForwarder) Close() error {
 	return lf.db.Close()
 }
 
-func (lf *LinkForwarder) saveLink(shortcode, url string) error {
-	// Ensure URL has protocol
+// ensureProtocol defaults URLs without a protocol to https.
+func ensureProtocol(url string) string {
 	if !strings.HasPrefix(url, "http://") && !strings.HasPrefix(url, "https://") {
-		url = "https://" + url
+		return "https://" + url
 	}
-
-	query := `INSERT OR REPLACE INTO links (shortcode, url) VALUES (?, ?)`
-	_, err := lf.db.Exec(query, shortcode, url)
-	return err
+	return url
 }
 
-func (lf *LinkForwarder) getURL(shortcode string) (string, error) {
-	var url string
-	query := `SELECT url FROM links WHERE shortcode = ?`
-	err := lf.db.QueryRow(query, shortcode).Scan(&url)
+// createLink adds a new link, returning a slugTakenError if the shortcode is
+// already in use.
+func (lf *LinkForwarder) createLink(link Link) error {
+	query := `INSERT INTO links (shortcode, url, hidden) VALUES (?, ?, ?) ON CONFLICT (shortcode) DO NOTHING`
+	result, err := lf.db.Exec(query, link.Shortcode, ensureProtocol(link.URL), link.Hidden)
+	if err != nil {
+		return err
+	}
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if affected == 0 {
+		existing, err := lf.getLink(link.Shortcode)
+		if err != nil {
+			return err
+		}
+		return slugTakenError{existing}
+	}
+	return nil
+}
+
+// updateLink replaces the link at shortcode, renaming it if link.Shortcode
+// differs.
+func (lf *LinkForwarder) updateLink(shortcode string, link Link) error {
+	if link.Shortcode != shortcode {
+		existing, err := lf.getLink(link.Shortcode)
+		if err == nil {
+			return slugTakenError{existing}
+		}
+		if !errors.Is(err, errNotFound) {
+			return err
+		}
+	}
+
+	query := `UPDATE links SET shortcode = ?, url = ?, hidden = ? WHERE shortcode = ?`
+	result, err := lf.db.Exec(query, link.Shortcode, ensureProtocol(link.URL), link.Hidden, shortcode)
+	if err != nil {
+		return err
+	}
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if affected == 0 {
+		return errNotFound
+	}
+	return nil
+}
+
+func (lf *LinkForwarder) getLink(shortcode string) (Link, error) {
+	link := Link{Shortcode: shortcode}
+	query := `SELECT url, hidden FROM links WHERE shortcode = ?`
+	err := lf.db.QueryRow(query, shortcode).Scan(&link.URL, &link.Hidden)
 	if err == sql.ErrNoRows {
-		return "", fmt.Errorf("shortcode not found")
+		return Link{}, errNotFound
 	}
-	return url, err
+	return link, err
 }
 
-func (lf *LinkForwarder) getAllLinks() ([]Link, error) {
-	query := `SELECT shortcode, url FROM links ORDER BY created_at DESC`
-	rows, err := lf.db.Query(query)
+// getVisibleLinks returns the links shown on the homepage.
+func (lf *LinkForwarder) getVisibleLinks() ([]Link, error) {
+	return lf.queryLinks(`SELECT shortcode, url, hidden FROM links WHERE NOT hidden ORDER BY created_at DESC`)
+}
+
+// searchLinks returns all links, hidden ones included, whose shortcode or URL
+// contains text. It uses instr rather than LIKE because URLs are full of
+// LIKE's wildcards, % and _.
+func (lf *LinkForwarder) searchLinks(text string) ([]Link, error) {
+	return lf.queryLinks(`SELECT shortcode, url, hidden FROM links
+		WHERE instr(lower(shortcode), lower(?1)) OR instr(lower(url), lower(?1))
+		ORDER BY created_at DESC`, text)
+}
+
+func (lf *LinkForwarder) queryLinks(query string, args ...any) ([]Link, error) {
+	rows, err := lf.db.Query(query, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -107,12 +193,12 @@ func (lf *LinkForwarder) getAllLinks() ([]Link, error) {
 	var links []Link
 	for rows.Next() {
 		var link Link
-		if err := rows.Scan(&link.Shortcode, &link.URL); err != nil {
+		if err := rows.Scan(&link.Shortcode, &link.URL, &link.Hidden); err != nil {
 			return nil, err
 		}
 		links = append(links, link)
 	}
-	return links, nil
+	return links, rows.Err()
 }
 
 func (lf *LinkForwarder) deleteLink(shortcode string) error {
@@ -128,7 +214,7 @@ func (lf *LinkForwarder) deleteLink(shortcode string) error {
 	}
 
 	if affected == 0 {
-		return fmt.Errorf("shortcode not found")
+		return errNotFound
 	}
 
 	return nil
@@ -146,7 +232,7 @@ func (lf *LinkForwarder) handleForward(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	url, err := lf.getURL(shortcode)
+	link, err := lf.getLink(shortcode)
 	if err != nil {
 		// Redirect to home page with shortcode and error message
 		redirectURL := fmt.Sprintf("/?shortcode=%s&error=not_found", shortcode)
@@ -155,8 +241,8 @@ func (lf *LinkForwarder) handleForward(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	log.Printf("Forwarding %s to %s", shortcode, url)
-	http.Redirect(w, r, url, http.StatusFound)
+	log.Printf("Forwarding %s to %s", shortcode, link.URL)
+	http.Redirect(w, r, link.URL, http.StatusFound)
 }
 
 func (lf *LinkForwarder) handleAPI(w http.ResponseWriter, r *http.Request) {
@@ -164,7 +250,13 @@ func (lf *LinkForwarder) handleAPI(w http.ResponseWriter, r *http.Request) {
 
 	switch r.Method {
 	case "GET":
-		links, err := lf.getAllLinks()
+		var links []Link
+		var err error
+		if q := strings.TrimSpace(r.URL.Query().Get("q")); q != "" {
+			links, err = lf.searchLinks(q)
+		} else {
+			links, err = lf.getVisibleLinks()
+		}
 		if err != nil {
 			w.WriteHeader(http.StatusInternalServerError)
 			json.NewEncoder(w).Encode(Response{
@@ -180,7 +272,7 @@ func (lf *LinkForwarder) handleAPI(w http.ResponseWriter, r *http.Request) {
 			Data:    links,
 		})
 
-	case "POST":
+	case "POST", "PUT":
 		var link Link
 		if err := json.NewDecoder(r.Body).Decode(&link); err != nil {
 			w.WriteHeader(http.StatusBadRequest)
@@ -200,11 +292,26 @@ func (lf *LinkForwarder) handleAPI(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		if err := lf.saveLink(link.Shortcode, link.URL); err != nil {
-			w.WriteHeader(http.StatusInternalServerError)
+		var err error
+		if r.Method == "POST" {
+			err = lf.createLink(link)
+		} else {
+			err = lf.updateLink(mux.Vars(r)["shortcode"], link)
+		}
+		if err != nil {
+			status, message := http.StatusInternalServerError, "Failed to save link"
+			var taken slugTakenError
+			if errors.As(err, &taken) {
+				status, message = http.StatusConflict, err.Error()
+			} else if errors.Is(err, errNotFound) {
+				status, message = http.StatusNotFound, err.Error()
+			} else {
+				log.Printf("Failed to save link %s: %v", link.Shortcode, err)
+			}
+			w.WriteHeader(status)
 			json.NewEncoder(w).Encode(Response{
 				Success: false,
-				Message: "Failed to save link",
+				Message: message,
 			})
 			return
 		}
@@ -317,18 +424,14 @@ func isDevelopment() bool {
 	return devMode
 }
 
-func main() {
-	flag.Parse()
-	lf, err := NewLinkForwarder()
-	if err != nil {
-		log.Fatal("Failed to initialize LinkForwarder:", err)
-	}
-	defer lf.Close()
+// seedDefaults adds some default links for testing, leaving any that already
+// exist as they are.
+func (lf *LinkForwarder) seedDefaults() {
+	lf.createLink(Link{Shortcode: "google", URL: "https://www.google.com"})
+	lf.createLink(Link{Shortcode: "github", URL: "https://github.com"})
+}
 
-	// Add some default links for testing
-	lf.saveLink("google", "https://www.google.com")
-	lf.saveLink("github", "https://github.com")
-
+func (lf *LinkForwarder) newRouter() *mux.Router {
 	r := mux.NewRouter()
 
 	// Static files (favicon, etc.)
@@ -342,10 +445,24 @@ func main() {
 
 	// API endpoints
 	r.HandleFunc("/api/links", lf.handleAPI).Methods("GET", "POST")
-	r.HandleFunc("/api/links/{shortcode}", lf.handleAPI).Methods("DELETE")
+	r.HandleFunc("/api/links/{shortcode}", lf.handleAPI).Methods("PUT", "DELETE")
 
 	// Forward shortcodes (this should be last to catch all other routes)
 	r.HandleFunc("/{shortcode}", lf.handleForward).Methods("GET")
+
+	return r
+}
+
+func main() {
+	flag.Parse()
+	lf, err := NewLinkForwarder()
+	if err != nil {
+		log.Fatal("Failed to initialize LinkForwarder:", err)
+	}
+	defer lf.Close()
+
+	lf.seedDefaults()
+	r := lf.newRouter()
 
 	port := os.Getenv("PORT")
 	if port == "" {
