@@ -88,8 +88,7 @@
                 color: #ccc;
             }
             .edit-btn {
-                flex-shrink: 0;
-                margin-left: 10px;
+                margin: 0 0 0 auto;
                 padding: 5px 8px;
                 background: none;
                 border-color: transparent;
@@ -132,14 +131,59 @@
             button:hover {
                 background: #0056b3;
             }
+            #links {
+                display: grid;
+                grid-template-columns: repeat(3, minmax(0, 1fr));
+                gap: 10px;
+                margin: 10px 5px 0;
+            }
             .link-item {
+                box-sizing: border-box;
+                aspect-ratio: 1;
                 background: white;
                 padding: 15px;
-                margin: 10px 0;
                 border-radius: 4px;
                 display: flex;
+                flex-direction: column;
                 justify-content: space-between;
+            }
+            .link-icon {
+                align-self: center;
+                width: 64px;
+                height: 64px;
+                display: flex;
                 align-items: center;
+                justify-content: center;
+                text-decoration: none;
+            }
+            .link-icon img {
+                width: 100%;
+                height: 100%;
+                object-fit: contain;
+            }
+            /* Dark icons would vanish against dark tiles */
+            body.dark-mode .link-icon img {
+                box-sizing: border-box;
+                padding: 6px;
+                border-radius: 12px;
+                background: #e0e0e0;
+            }
+            /* Stands in for sites without an icon */
+            .link-icon.letter {
+                border-radius: 12px;
+                background: #007bff;
+                color: white;
+                font-size: 32px;
+                font-weight: bold;
+            }
+            .link-footer {
+                display: flex;
+                align-items: center;
+            }
+            @media (max-width: 500px) {
+                #links {
+                    grid-template-columns: repeat(2, minmax(0, 1fr));
+                }
             }
             .delete-btn {
                 background: #dc3545;
@@ -152,6 +196,12 @@
             .shortcode {
                 font-weight: bold;
                 color: #007bff;
+                margin-bottom: 6px;
+                overflow-wrap: anywhere;
+                display: -webkit-box;
+                -webkit-box-orient: vertical;
+                -webkit-line-clamp: 2;
+                overflow: hidden;
             }
             .shortcode a {
                 color: inherit;
@@ -162,18 +212,15 @@
             }
             .url {
                 color: #666;
+                font-size: 13px;
                 overflow-wrap: anywhere;
-                /* Show at most two lines of very long URLs */
+                /* Keep very long URLs from outgrowing the tile */
                 display: -webkit-box;
                 -webkit-box-orient: vertical;
                 -webkit-line-clamp: 2;
                 overflow: hidden;
             }
-            .link-text {
-                min-width: 0;
-            }
             .hidden-badge {
-                margin-left: 8px;
                 padding: 2px 6px;
                 border-radius: 4px;
                 background: #6c757d;
@@ -323,22 +370,51 @@
                 return button;
             }
 
+            // The linked site's icon, or the shortcode's first letter if it
+            // has none. Clicking it opens the link.
+            function linkIcon(link) {
+                const anchor = linkAnchor(link.shortcode);
+                anchor.className = "link-icon";
+                anchor.title = "Open /" + link.shortcode;
+
+                const img = document.createElement("img");
+                img.alt = "Open /" + link.shortcode;
+                img.loading = "lazy";
+                img.addEventListener("error", () => {
+                    anchor.classList.add("letter");
+                    anchor.textContent = [...link.shortcode][0].toUpperCase();
+                });
+                // The host is only there to refetch when a link's site changes
+                img.src =
+                    "/api/icons/" +
+                    encodeURIComponent(link.shortcode) +
+                    "?site=" +
+                    encodeURIComponent(link.url.split("/")[2]);
+                anchor.replaceChildren(img);
+                return anchor;
+            }
+
             function renderLink(link) {
                 const shortcode = element("div", "shortcode");
                 shortcode.append(linkAnchor(link.shortcode));
-                if (link.hidden) {
-                    shortcode.append(element("span", "hidden-badge", "hidden"));
-                }
+                const url = element("div", "url", link.url);
+                url.title = link.url;
                 const text = element("div", "link-text");
-                text.append(shortcode, element("div", "url", link.url));
+                text.append(shortcode, url);
 
                 const editBtn = element("button", "edit-btn", "\u270F\uFE0F");
                 editBtn.title = "Edit";
                 editBtn.setAttribute("aria-label", "Edit /" + link.shortcode);
                 editBtn.addEventListener("click", () => editLink(link));
 
+                const footer = element("div", "link-footer");
+                if (link.hidden) {
+                    footer.append(element("span", "hidden-badge", "hidden"));
+                }
+                footer.append(editBtn);
+
                 const item = element("div", "link-item");
-                item.append(text, editBtn);
+                item.append(linkIcon(link), text, footer);
                 return item;
             }
 

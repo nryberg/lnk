@@ -59,7 +59,7 @@ it directly.
 Run locally without deploying anything:
 
 ```bash
-PORT=8080 go run -tags server cmd/server/main.go -dev
+PORT=8080 go run -tags server ./cmd/server -dev
 ```
 
 Data is stored in `.crush/links.db` relative to the working directory.

@@ -25,12 +25,12 @@ Or manually:
 
 ```bash
 go mod tidy
-go run -tags server cmd/server/main.go
+go run -tags server ./cmd/server
 ```
 
 The server will start on port 8080 by default. You can change this with the `PORT` environment variable.
 
-Note the `server` build tag is required — `cmd/server/main.go` won't compile without it.
+Note the `server` build tag is required — the server won't compile without it.
 
 ### 2. Access the Service
 
@@ -84,6 +84,7 @@ The service provides a RESTful API:
 - `POST /api/links` - Create a new link (409 if the shortcode is taken)
 - `PUT /api/links/{shortcode}` - Replace a link's shortcode, URL and `hidden` setting
 - `DELETE /api/links/{shortcode}` - Delete a link
+- `GET /api/icons/{shortcode}` - The icon of the site a link points to, if it has one
 
 Example API usage:
 ```bash
@@ -156,6 +157,7 @@ the full guide — the short version is `./deploy.sh deploy`.
 lnk/
 ├── cmd/server/
 │   ├── main.go          # Server application (build tag: server)
+│   ├── icons.go         # Finds and caches site icons for the tiles
 │   └── templates/       # HTML templates + static assets
 │       ├── home.html
 │       └── static/favicon.ico

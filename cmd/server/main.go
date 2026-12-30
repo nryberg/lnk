@@ -20,7 +20,8 @@ import (
 )
 
 type LinkForwarder struct {
-	db *sql.DB
+	db    *sql.DB
+	icons *iconFinder
 }
 
 type Link struct {
@@ -66,7 +67,7 @@ func NewLinkForwarder() (*LinkForwarder, error) {
 		return nil, fmt.Errorf("failed to open database: %v", err)
 	}
 
-	lf := &LinkForwarder{db: db}
+	lf := &LinkForwarder{db: db, icons: newIconFinder()}
 	if err := lf.initDB(); err != nil {
 		return nil, fmt.Errorf("failed to initialize database: %v", err)
 	}
@@ -452,6 +453,7 @@ func (lf *LinkForwarder) newRouter() *mux.Router {
 	// API endpoints
 	r.HandleFunc("/api/links", lf.handleAPI).Methods("GET", "POST")
 	r.HandleFunc("/api/links/{shortcode}", lf.handleAPI).Methods("PUT", "DELETE")
+	r.HandleFunc("/api/icons/{shortcode}", lf.handleIcon).Methods("GET")
 
 	// Forward shortcodes (this should be last to catch all other routes)
 	r.HandleFunc("/{shortcode}", lf.handleForward).Methods("GET")
