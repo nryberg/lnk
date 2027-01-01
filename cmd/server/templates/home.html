@@ -2,6 +2,7 @@
 <html>
     <head>
         <title>Link Forwarder</title>
+        <meta name="viewport" content="width=device-width, initial-scale=1" />
         <link
             rel="icon"
             href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🔗</text></svg>"
@@ -180,11 +181,6 @@
                 display: flex;
                 align-items: center;
             }
-            @media (max-width: 500px) {
-                #links {
-                    grid-template-columns: repeat(2, minmax(0, 1fr));
-                }
-            }
             .delete-btn {
                 background: #dc3545;
                 color: white;
@@ -244,6 +240,104 @@
                 box-sizing: border-box;
                 width: calc(100% - 10px);
             }
+            /* Tablets, in either orientation, and other narrow windows */
+            @media (pointer: coarse), (max-width: 700px) {
+                #links {
+                    grid-template-columns: repeat(2, minmax(0, 1fr));
+                }
+                #shortcode,
+                #url,
+                #search {
+                    box-sizing: border-box;
+                    display: block;
+                    width: calc(100% - 10px);
+                    padding: 16px;
+                    margin: 10px 5px;
+                    /* iOS zooms in on fields with text under 16px */
+                    font-size: 18px;
+                }
+                .form-actions button {
+                    padding: 14px 18px;
+                    font-size: 17px;
+                }
+                .hide-option {
+                    padding: 8px 0;
+                    font-size: 17px;
+                }
+                .hide-option input {
+                    width: 22px;
+                    height: 22px;
+                    margin-right: 10px;
+                    vertical-align: middle;
+                }
+                .link-icon {
+                    width: 96px;
+                    height: 96px;
+                }
+                .shortcode {
+                    font-size: 20px;
+                }
+                .url {
+                    font-size: 15px;
+                }
+                .edit-btn,
+                .copy-btn {
+                    min-width: 44px;
+                    min-height: 44px;
+                }
+                .edit-btn {
+                    font-size: 22px;
+                }
+            }
+            /* Phones, upright or sideways: one link per row */
+            @media (max-width: 500px),
+                (pointer: coarse) and (max-height: 500px) {
+                body {
+                    padding: 12px;
+                }
+                .container {
+                    padding: 14px;
+                }
+                .dark-mode-toggle {
+                    position: static;
+                    justify-content: flex-end;
+                }
+                h1 {
+                    margin-top: 10px;
+                }
+                .form-actions {
+                    flex-wrap: wrap;
+                    gap: 0;
+                }
+                .form-actions button {
+                    padding: 14px 12px;
+                    white-space: nowrap;
+                }
+                #links {
+                    grid-template-columns: minmax(0, 1fr);
+                }
+                .link-item {
+                    aspect-ratio: auto;
+                    flex-direction: row;
+                    align-items: center;
+                    gap: 14px;
+                }
+                .link-icon {
+                    flex-shrink: 0;
+                    width: 56px;
+                    height: 56px;
+                }
+                .link-text {
+                    flex: 1;
+                    min-width: 0;
+                }
+                .link-footer {
+                    flex-direction: column;
+                }
+                .edit-btn {
+                    margin: 0;
+                }
+            }
         </style>
     </head>
     <body>
@@ -274,6 +368,9 @@
                 <input
                     type="text"
                     id="shortcode"
+                    autocapitalize="off"
+                    autocorrect="off"
+                    spellcheck="false"
                     placeholder="Shortcode (e.g., google)"
                     value="{{.Shortcode}}"
                     required
@@ -281,6 +378,10 @@
                 <input
                     type="text"
                     id="url"
+                    inputmode="url"
+                    autocapitalize="off"
+                    autocorrect="off"
+                    spellcheck="false"
                     placeholder="URL (e.g., www.google.com)"
                     required
                 />
